@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run offline unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Validate models.toml registry
+        run: |
+          python -c "
+          from pathlib import Path
+          from llmops import registry
+          models = registry.load(Path('models.toml'), include_local=False)
+          assert len(models) >= 3, models
+          ports = [m.port for m in models.values()]
+          assert len(ports) == len(set(ports)), 'duplicate ports in models.toml'
+          print(f'Validated {len(models)} models on unique ports: {sorted(ports)}')
+          "

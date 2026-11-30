@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llmops"
+version = "0.1.0"
+description = "Portable stdlib CLI to manage llama.cpp containers across NVIDIA GPU hosts with static OpenAI-compatible endpoints"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [{ name = "Adam Bloebaum" }]
+dependencies = []
+
+[project.scripts]
+llmops = "llmops.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["llmops*"]

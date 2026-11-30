@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.venvs/
+
+# Bench artifacts (per-run output, not source)
+bench/artifacts/
+bench/results/*.json
+bench/agent-smoke/
+
+# Router runtime (venv + telemetry log)
+router/.venv/
+router/logs/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local model cache (gigabytes — lives outside repo)
+llm-models/
+huggingface/
+
+# Per-host and local model overrides (keep templates tracked)
+hosts/*.toml
+!hosts/example.toml
+models.local.toml
+
