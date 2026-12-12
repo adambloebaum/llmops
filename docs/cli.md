@@ -26,7 +26,7 @@ llmops host                       # what was detected on this box
 llmops models                     # registry, with fit-on-this-host indicators
 llmops status                     # GPUs + running instances + endpoints
 llmops up                         # interactive: pick GPU, pick model
-llmops use <model> [--gpu N]      # non-interactive start
+llmops use <model> [--gpu N] [--draft MODEL] [--draft-max N]
 llmops stop <model> | --all
 llmops logs <model> [--tail N] [-f]
 llmops endpoint <model>           # just print the URL, for shell scripting
@@ -46,7 +46,14 @@ llmops endpoint <model>           # just print the URL, for shell scripting
 
 ## Multi-GPU
 
-When the host has more than one GPU, `llmops use <model> --gpu N` pins to
+A running model can be reused on its current GPU even when there is too
+little free memory for a second copy. A pinned GPU, the registered port,
+the draft model (including no draft), and its token limit must match.
+The CLI checks old containers for the limit on the server command line.
+If the settings conflict or the limit is unknown, the command reports the
+current settings and exits. Run `llmops stop <model>` to allow a new launch.
+
+For new launches, `llmops use <model> --gpu N` pins to
 a specific card. With no `--gpu` flag, the CLI auto-picks the GPU with the
 most free VRAM that still fits `min_vram_gb`. You can run several models
 simultaneously across different GPUs — each becomes its own container.

@@ -18,6 +18,7 @@ LABEL_MODEL = f"{LABEL_NS}.model"
 LABEL_GPU = f"{LABEL_NS}.gpu"
 LABEL_PORT = f"{LABEL_NS}.port"
 LABEL_DRAFT = f"{LABEL_NS}.draft"
+LABEL_DRAFT_MAX = f"{LABEL_NS}.draft-max"
 
 
 def container_name(model: Model, gpu_index: int) -> str:
@@ -33,6 +34,26 @@ class RunningInstance:
     state: str
     health: str
     draft: str | None = None
+    draft_max: int | None = None
+
+    def settings(self) -> str:
+        desc = f"gpu={self.gpu} port={self.port} draft={self.draft or 'none'}"
+        if self.draft:
+            limit = self.draft_max if self.draft_max is not None else "unknown"
+            desc += f" --draft-max {limit}"
+        return desc
+
+
+def _draft_limit(config: dict) -> int | None:
+    # Older llmops containers only recorded this value on the server command line.
+    value = (config.get("Labels") or {}).get(LABEL_DRAFT_MAX)
+    try:
+        if value is None:
+            cmd = config.get("Cmd") or []
+            value = cmd[cmd.index("--spec-draft-n-max") + 1]
+        return int(value)
+    except (ValueError, IndexError, TypeError):
+        return None
 
 
 def _docker(*args: str, check: bool = True, capture: bool = True) -> subprocess.CompletedProcess:
@@ -76,16 +97,38 @@ def list_instances() -> list[RunningInstance]:
                 state=state.get("Status", "?"),
                 health=(state.get("Health") or {}).get("Status", "n/a"),
                 draft=labels.get(LABEL_DRAFT) or None,
+                draft_max=_draft_limit(rec.get("Config", {})),
             )
         )
     return out
 
 
 def find_instance(model_name: str) -> RunningInstance | None:
-    for inst in list_instances():
-        if inst.model == model_name:
-            return inst
-    return None
+    matches = [inst for inst in list_instances() if inst.model == model_name]
+    return next((inst for inst in matches if inst.state == "running"), matches[0] if matches else None)
+
+
+def require_compatible(
+    inst: RunningInstance, model: Model, gpu_index: int | None, draft: Model | None, draft_max: int
+) -> None:
+    draft_name = draft.name if draft else None
+    if (
+        inst.gpu < 0
+        or (gpu_index is not None and inst.gpu != gpu_index)
+        or inst.port != model.port
+        or inst.draft != draft_name
+        or (draft is not None and inst.draft_max != draft_max)
+    ):
+        requested = (
+            f"gpu={gpu_index if gpu_index is not None else 'any'} "
+            f"port={model.port} draft={draft_name or 'none'}"
+        )
+        if draft:
+            requested += f" --draft-max {draft_max}"
+        raise RuntimeError(
+            f"{model.name} is running with {inst.settings()}. Requested {requested}. "
+            f"Run 'llmops stop {model.name}' before changing settings."
+        )
 
 
 def start(
@@ -112,9 +155,12 @@ def start(
     name = container_name(model, gpu_index)
     existing = find_instance(model.name)
     if existing and existing.state == "running":
+        require_compatible(existing, model, gpu_index, draft, draft_max)
         return existing
 
-    _docker("rm", "-f", name, check=False)
+    # A concurrent launch must never be force-removed.
+    if existing and existing.container == name:
+        _docker("rm", name)
 
     cmd = [
         "run",
@@ -129,7 +175,7 @@ def start(
         "-l", f"{LABEL_PORT}={model.port}",
     ]
     if draft is not None:
-        cmd += ["-l", f"{LABEL_DRAFT}={draft.name}"]
+        cmd += ["-l", f"{LABEL_DRAFT}={draft.name}", "-l", f"{LABEL_DRAFT_MAX}={draft_max}"]
     cmd += [
         "-v", f"{host.gguf_dir}:/models:ro",
         "-v", "llamacpp-cache:/root/.cache/llama.cpp",

@@ -42,7 +42,7 @@ URL (`http://<bind-ip>:<port>/v1`).
   and `nvidia-smi`. Copy `hosts/example.toml` to customize a host (per-host files
   are gitignored).
 - **Label-driven containers** — `llmops use` launches `llama.cpp` via `docker run`
-  with labels (`llmops.model`, `llmops.gpu`, `llmops.port`, `llmops.draft`), so
+  with labels (`llmops.model`, `llmops.gpu`, `llmops.port`, `llmops.draft`, `llmops.draft-max`), so
   `status`, `logs`, and `stop` stay decoupled from rigid `docker-compose` service
   files across N models × M GPUs.
 - **No surprise auto-start** — nothing runs in the background unless you start it
@@ -71,7 +71,10 @@ URL (`http://<bind-ip>:<port>/v1`).
 
 ## Multi-GPU & multi-host
 
-- **Multi-GPU:** `llmops use <model>` picks the GPU with the most free VRAM that
+- **Reuse.** `llmops use <model>` checks the running container first. The port,
+  any pinned GPU, draft model and draft limit must match. To change settings,
+  run `llmops stop <model>` and repeat the command.
+- **Multi-GPU.** New launches pick the GPU with the most free VRAM that
   satisfies `min_vram_gb`. Pass `--gpu N` to pin a specific device. Multiple
   models run side-by-side on separate ports and containers.
 - **Multi-host:** Clone the repo on each GPU box. Each host advertises its static

@@ -69,8 +69,7 @@ def cmd_status(_args) -> int:
         return 0
     for i in insts:
         ep = _fmt_endpoint(host, i.port)
-        draft_str = f"  draft={i.draft}" if i.draft else ""
-        print(f"  {i.model:14s} gpu={i.gpu}  port={i.port}  {i.state}/{i.health}{draft_str}  -> {ep}")
+        print(f"  {i.model:14s} {i.settings()}  {i.state}/{i.health}  -> {ep}")
     return 0
 
 
@@ -114,61 +113,69 @@ def cmd_use(args) -> int:
             return 2
         draft = models[args.draft]
 
-    if not gpus:
-        print("no NVIDIA GPUs detected — refusing to start", file=sys.stderr)
-        return 3
-
-    # Speculative decoding loads both models into the same container, on the
-    # same GPU. Budget = target + ~70% of draft's standalone VRAM floor (draft
-    # KV is small in practice).
-    need = m.min_vram_gb + (draft.min_vram_gb * 0.7 if draft else 0)
-    gpu_idx = _pick_gpu(gpus, need, prefer_index=args.gpu)
-    if gpu_idx is None:
-        if args.gpu is not None:
-            print(
-                f"GPU {args.gpu} does not have {need:.1f} GiB free "
-                f"(or does not exist).",
-                file=sys.stderr,
-            )
-        else:
-            print(
-                f"no GPU on this host has {need:.1f} GiB free. "
-                f"Stop another model first or pick a smaller model"
-                + (" / smaller draft." if draft else "."),
-                file=sys.stderr,
-            )
-        return 4
-
-    if draft:
-        print(f"starting {m.name} on gpu={gpu_idx} (port {m.port}) with draft={draft.name}...")
-    else:
-        print(f"starting {m.name} on gpu={gpu_idx} (port {m.port})...")
     try:
-        runner.start(m, host, gpu_idx, draft=draft, draft_max=args.draft_max)
+        inst = runner.find_instance(m.name)
     except FileNotFoundError as e:
         print(str(e), file=sys.stderr)
         return 5
+    reuse = inst is not None and inst.state == "running"
+    if not reuse:
+        if not gpus:
+            print("no NVIDIA GPUs detected — refusing to start", file=sys.stderr)
+            return 3
 
+        # Speculative decoding loads both models into the same container, on the
+        # same GPU. Budget = target + ~70% of draft's standalone VRAM floor (draft
+        # KV is small in practice).
+        need = m.min_vram_gb + (draft.min_vram_gb * 0.7 if draft else 0)
+        gpu_idx = _pick_gpu(gpus, need, prefer_index=args.gpu)
+        if gpu_idx is None:
+            if args.gpu is not None:
+                print(
+                    f"GPU {args.gpu} does not have {need:.1f} GiB free "
+                    f"(or does not exist).",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"no GPU on this host has {need:.1f} GiB free. "
+                    f"Stop another model first or pick a smaller model"
+                    + (" / smaller draft." if draft else "."),
+                    file=sys.stderr,
+                )
+            return 4
+
+    try:
+        if reuse:
+            runner.require_compatible(inst, m, args.gpu, draft, args.draft_max)
+        else:
+            inst = runner.start(m, host, gpu_idx, draft=draft, draft_max=args.draft_max)
+    except (FileNotFoundError, RuntimeError) as e:
+        print(str(e), file=sys.stderr)
+        return 5
+
+    action = "reusing" if reuse else "using"
+    print(f"{action} {inst.model} with {inst.settings()}")
     if args.no_wait:
-        print(f"endpoint: {_fmt_endpoint(host, m.port)}  (not waited for /health)")
+        print(f"endpoint: {_fmt_endpoint(host, inst.port)}  (not waited for /health)")
         return 0
 
     print("waiting for /health...")
-    ok = runner.wait_healthy(host.bind_ip, m.port, timeout_s=args.timeout)
+    ok = runner.wait_healthy(host.bind_ip, inst.port, timeout_s=args.timeout)
     if not ok:
         print(
             f"container started but /health did not respond within {args.timeout}s. "
-            f"check: docker logs llmops-{m.name}-gpu{gpu_idx}",
+            f"check: docker logs {inst.container}",
             file=sys.stderr,
         )
         return 6
 
-    ep = _fmt_endpoint(host, m.port)
+    ep = _fmt_endpoint(host, inst.port)
     print()
     print(f"  endpoint:  {ep}")
     print(f"  model:     {m.alias}")
-    if draft:
-        print(f"  draft:     {draft.alias}  (speculative decoding, --draft-max {args.draft_max})")
+    if inst.draft:
+        print(f"  draft:     {inst.draft}  (speculative decoding, --draft-max {inst.draft_max})")
     print(f"  api key:   any non-empty string")
     return 0
 
